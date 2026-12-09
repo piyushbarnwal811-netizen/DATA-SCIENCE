@@ -17,7 +17,8 @@ const POPULATE_MAP = {
   classroomId: "classroom",
   invitedBy: "admin",
   userId: "admin",
-  createdUserId: "admin"
+  createdUserId: "admin",
+  assignedSections: "section"
 };
 
 /**
@@ -357,6 +358,18 @@ export class PrismaQuery {
           } catch {
             // Ignore populate lookup error
           }
+        } else if (targetModel && Array.isArray(refId) && refId.length > 0) {
+          try {
+            const populatedList = await prisma[targetModel].findMany({
+              where: { id: { in: refId.map(String) } }
+            });
+            doc[pop.path] = populatedList.map((item) => {
+              const formatted = { ...item, _id: item.id };
+              return pop.select ? applySelect(formatted, pop.select) : formatted;
+            });
+          } catch {
+            // Ignore array populate lookup error
+          }
         }
       }
 
@@ -440,13 +453,35 @@ export function createModelAdapter(modelName) {
     async findByIdAndUpdate(id, update, options = {}) {
       if (!id) return null;
       let data = { ...update };
+      let addToSet = null;
+      if (data.$addToSet) {
+        addToSet = data.$addToSet;
+        delete data.$addToSet;
+      }
       if (data.$set) {
-        data = { ...data.$set };
+        data = { ...data, ...data.$set };
+        delete data.$set;
       }
       delete data._id;
       delete data.id;
 
       try {
+        if (addToSet) {
+          const existing = await prisma[modelName].findUnique({ where: { id: String(id) } });
+          if (!existing) return null;
+          for (const [k, v] of Object.entries(addToSet)) {
+            const cur = Array.isArray(existing[k]) ? existing[k] : [];
+            const incoming = Array.isArray(v?.$each) ? v.$each : [v];
+            const merged = [...cur];
+            for (const item of incoming) {
+              if (item !== undefined && !merged.some((x) => String(x) === String(item))) {
+                merged.push(String(item));
+              }
+            }
+            data[k] = merged;
+          }
+        }
+
         const updated = await prisma[modelName].update({
           where: { id: String(id) },
           data
